@@ -277,6 +277,8 @@ var user = users.FindOne(u => u.Id == id);
 
 ### 事务支持
 
+WAL 恢复时不会用旧的未提交页面覆盖后续已提交的数据。
+
 ```csharp
 using var db = new TinyDbEngine("myapp.db");
 var users = db.GetCollection<User>();
