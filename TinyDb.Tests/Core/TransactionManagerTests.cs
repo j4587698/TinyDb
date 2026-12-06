@@ -46,6 +46,56 @@ public class TransactionManagerTests
     }
 
     [Test]
+    public async Task CommitWithUncertainWalOutcome_ShouldMarkEngineCorrupted()
+    {
+        var collection = _engine.GetBsonCollection("docs");
+        collection.Insert(new BsonDocument().Set("_id", 2).Set("value", 1));
+        var original = collection.FindById(2)!;
+        _engine.Flush();
+        using var transaction = _manager.BeginTransaction();
+        _manager.RecordOperation((Transaction)transaction,
+            new TransactionOperation(TransactionOperationType.Update, "docs",
+                documentId: new BsonInt32(2), originalDocument: original,
+                newDocument: original.Set("value", 9)));
+        var failedFlushCount = 0;
+        _engine.WriteAheadLog.BeforeTransactionCommitFlushForTesting = () =>
+        {
+            _engine.WriteAheadLog.BeforeDiskFlushForTesting = () =>
+            {
+                failedFlushCount++;
+                throw new IOException("Injected persistent WAL commit flush failure.");
+            };
+        };
+
+        try
+        {
+            Exception? failure = null;
+            try
+            {
+                transaction.Commit();
+            }
+            catch (InvalidOperationException exception)
+            {
+                failure = exception;
+            }
+
+            await Assert.That(failure).IsNotNull();
+            await Assert.That(failure!.InnerException is AggregateException).IsTrue();
+            await Assert.That(failedFlushCount).IsEqualTo(2);
+        }
+        finally
+        {
+            _engine.WriteAheadLog.BeforeTransactionCommitFlushForTesting = null;
+            _engine.WriteAheadLog.BeforeDiskFlushForTesting = null;
+        }
+        await Assert.That(_engine.IsCorrupted).IsTrue();
+        await Assert.That(transaction.State).IsEqualTo(TransactionState.Failed);
+        await Assert.That(_manager.ActiveTransactionCount).IsEqualTo(0);
+        await Assert.That(() => _engine.GetBsonCollection("docs").Insert(
+            new BsonDocument().Set("_id", 3))).Throws<InvalidOperationException>();
+    }
+
+    [Test]
     public async Task TransactionManager_Constructor_ShouldInitializeCorrectly()
     {
         await Assert.That(_manager.ActiveTransactionCount).IsEqualTo(0);

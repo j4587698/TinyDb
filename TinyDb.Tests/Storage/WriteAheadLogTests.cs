@@ -74,6 +74,132 @@ public class WriteAheadLogTests : IDisposable
     }
 
     [Test]
+    public async Task WAL_FailedCommitFlush_ShouldNotReplayCommittedAfterRollback()
+    {
+        using (var wal = new WriteAheadLog(_testDbPath, 4096, true))
+        {
+            var before = new Page(1, 4096, PageType.Data);
+            before.WriteData(0, new byte[] { 1 });
+            var beforeImage = before.Snapshot(includeUnusedTail: true);
+            var changed = new Page(1, 4096, PageType.Data);
+            changed.WriteData(0, new byte[] { 9 });
+
+            using var transaction = wal.BeginTransaction(Guid.NewGuid());
+            wal.AppendPage(changed, beforeImage);
+            var injectFailure = true;
+            wal.BeforeDiskFlushForTesting = () =>
+            {
+                if (!injectFailure) return;
+                injectFailure = false;
+                throw new IOException("Injected disk flush failure.");
+            };
+
+            await Assert.That(() => transaction.Commit())
+                .Throws<IOException>();
+            wal.BeforeDiskFlushForTesting = null;
+            transaction.Rollback((_, _) => { });
+            transaction.Commit();
+        }
+
+        using var recoveryWal = new WriteAheadLog(_testDbPath, 4096, true);
+        byte[]? recoveredPage = null;
+        await recoveryWal.ReplayAsync((_, data) =>
+        {
+            recoveredPage = data.ToArray();
+            return Task.CompletedTask;
+        });
+
+        await Assert.That(recoveredPage).IsNotNull();
+        await Assert.That(recoveredPage![PageHeader.Size]).IsEqualTo((byte)1);
+    }
+
+    [Test]
+    public async Task WAL_FailedAsyncEncryptedCommitFlush_ShouldNotReplayCommittedAfterRollback()
+    {
+        var key = Enumerable.Range(1, 32).Select(value => (byte)value).ToArray();
+        var databaseId = Enumerable.Range(17, 16).Select(value => (byte)value).ToArray();
+
+        using (var codec = new AesGcmWalCodec(key, databaseId, nonceEpoch: 5))
+        using (var wal = new WriteAheadLog(
+                   _testDbPath,
+                   4096,
+                   enabled: true,
+                   walFileNameFormat: null,
+                   logger: null,
+                   walCodec: codec))
+        {
+            var before = new Page(1, 4096, PageType.Data);
+            before.WriteData(0, new byte[] { 1 });
+            var changed = new Page(1, 4096, PageType.Data);
+            changed.WriteData(0, new byte[] { 9 });
+
+            using var transaction = wal.BeginTransaction(Guid.NewGuid());
+            wal.AppendPage(changed, before.Snapshot(includeUnusedTail: true));
+            var injectFailure = true;
+            wal.BeforeDiskFlushForTesting = () =>
+            {
+                if (!injectFailure) return;
+                injectFailure = false;
+                throw new IOException("Injected disk flush failure.");
+            };
+
+            await Assert.That(async () => await transaction.CommitAsync())
+                .Throws<IOException>();
+            wal.BeforeDiskFlushForTesting = null;
+            transaction.Rollback((_, _) => { });
+            await transaction.CommitAsync();
+        }
+
+        using var recoveryCodec = new AesGcmWalCodec(key, databaseId, nonceEpoch: 5);
+        using var recoveryWal = new WriteAheadLog(
+            _testDbPath,
+            4096,
+            enabled: true,
+            walFileNameFormat: null,
+            logger: null,
+            walCodec: recoveryCodec);
+        byte[]? recoveredPage = null;
+        await recoveryWal.ReplayAsync((_, data) =>
+        {
+            recoveredPage = data.ToArray();
+            return Task.CompletedTask;
+        });
+
+        await Assert.That(recoveredPage).IsNotNull();
+        await Assert.That(recoveredPage![PageHeader.Size]).IsEqualTo((byte)1);
+    }
+
+    [Test]
+    public async Task WAL_FailedCommitAndCleanupFlush_ShouldReportUncertainOutcome()
+    {
+        using var wal = new WriteAheadLog(_testDbPath, 4096, true);
+        var before = new Page(1, 4096, PageType.Data);
+        before.WriteData(0, new byte[] { 1 });
+        var changed = new Page(1, 4096, PageType.Data);
+        changed.WriteData(0, new byte[] { 9 });
+
+        using var transaction = wal.BeginTransaction(Guid.NewGuid());
+        wal.AppendPage(changed, before.Snapshot(includeUnusedTail: true));
+        wal.BeforeDiskFlushForTesting = () => throw new IOException("Injected persistent disk flush failure.");
+
+        await Assert.That(() => transaction.Commit())
+            .Throws<AggregateException>();
+        await Assert.That(() => transaction.Rollback((_, _) => { }))
+            .Throws<InvalidOperationException>();
+        await Assert.That(() => transaction.Commit())
+            .Throws<InvalidOperationException>();
+        await Assert.That(() => wal.AppendPage(changed))
+            .Throws<InvalidOperationException>();
+        var dataFlushed = false;
+        await Assert.That(async () => await wal.SynchronizeAsync((_, _) =>
+        {
+            dataFlushed = true;
+            return Task.CompletedTask;
+        }, truncateLog: true)).Throws<InvalidOperationException>();
+        await Assert.That(dataFlushed).IsFalse();
+    }
+
+    [Test]
     public async Task WAL_Should_Record_And_Replay_Pages()
     {
         using var wal = new WriteAheadLog(_testDbPath, 4096, true);

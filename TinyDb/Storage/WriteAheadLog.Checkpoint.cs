@@ -165,6 +165,7 @@ public sealed partial class WriteAheadLog
     internal void Synchronize(Action<WriteLockContext> flushData, bool truncateLog, CancellationToken cancellationToken)
     {
         if (flushData == null) throw new ArgumentNullException(nameof(flushData));
+        ThrowIfPoisoned();
         cancellationToken.ThrowIfCancellationRequested();
 
         if (!IsEnabled)
@@ -237,6 +238,7 @@ public sealed partial class WriteAheadLog
         CancellationToken cancellationToken = default)
     {
         if (flushDataAsync == null) throw new ArgumentNullException(nameof(flushDataAsync));
+        ThrowIfPoisoned();
 
         if (!IsEnabled)
         {
@@ -294,6 +296,7 @@ public sealed partial class WriteAheadLog
     public async Task TruncateAsync(CancellationToken cancellationToken = default)
     {
         if (!IsEnabled) return;
+        ThrowIfPoisoned();
 
         await _mutex.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -316,6 +319,7 @@ public sealed partial class WriteAheadLog
     public void Truncate()
     {
         if (!IsEnabled) return;
+        ThrowIfPoisoned();
 
         _mutex.Wait();
         try
