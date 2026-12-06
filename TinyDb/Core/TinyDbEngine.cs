@@ -3,7 +3,6 @@ using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
-using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -143,7 +142,6 @@ public sealed partial class TinyDbEngine : IDisposable
     /// </summary>
     /// <param name="f">数据库文件路径。</param>
     /// <param name="o">可选的配置选项。</param>
-    [DynamicDependency(DynamicallyAccessedMemberTypes.All, typeof(TinyDbEngine))]
     public TinyDbEngine(string f, TinyDbOptions? o = null) : this(f, o, null) { }
 
     internal TinyDbEngine(string f, TinyDbOptions? o, IDiskStream? ds)
