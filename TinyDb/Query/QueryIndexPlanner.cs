@@ -86,6 +86,19 @@ internal static class QueryIndexPlanner
         IndexStatistics indexStat,
         IReadOnlyDictionary<string, QueryFieldComparison> comparisons)
     {
+        if (indexStat.IsSparse)
+        {
+            // Sparse indexes omit documents missing any indexed field.
+            foreach (var field in indexStat.Fields)
+            {
+                if (!TryGetComparisonForIndexField(comparisons, field, out var comparison) ||
+                    !comparison.ExcludesNull)
+                {
+                    return 0;
+                }
+            }
+        }
+
         if (indexStat.Fields.Length == 1)
         {
             if (!TryGetComparisonForIndexField(comparisons, indexStat.Fields[0], out _))
