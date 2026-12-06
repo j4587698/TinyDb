@@ -101,6 +101,7 @@ public sealed partial class WriteAheadLog
     {
         if (!IsEnabled) return;
         if (apply == null) throw new ArgumentNullException(nameof(apply));
+        ThrowIfPoisoned();
 
         var stream = _stream!;
         _mutex.Wait();
@@ -330,6 +331,7 @@ public sealed partial class WriteAheadLog
     {
         if (!IsEnabled) return;
         if (applyAsync == null) throw new ArgumentNullException(nameof(applyAsync));
+        ThrowIfPoisoned();
 
         var stream = _stream!;
         await _mutex.WaitAsync(cancellationToken).ConfigureAwait(false);
