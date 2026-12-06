@@ -37,6 +37,7 @@ public sealed partial class WriteAheadLog : IDisposable
     private int _disposed;
     private int _hasPendingEntries;
     private long _flushedLSN;
+    private Exception? _poisonedException;
 
     /// <summary>
     /// 是否启用 WAL
@@ -62,6 +63,22 @@ public sealed partial class WriteAheadLog : IDisposable
     private void SetHasPendingEntries(bool value)
     {
         Volatile.Write(ref _hasPendingEntries, value ? 1 : 0);
+    }
+
+    private void MarkPoisoned(Exception exception)
+    {
+        Interlocked.CompareExchange(ref _poisonedException, exception, null);
+    }
+
+    private void ThrowIfPoisoned()
+    {
+        var exception = Volatile.Read(ref _poisonedException);
+        if (exception != null)
+        {
+            throw new InvalidOperationException(
+                "The WAL is unusable because a transaction commit outcome is uncertain.",
+                exception);
+        }
     }
 
     internal sealed class WriteLockContext
@@ -205,6 +222,10 @@ public sealed partial class WriteAheadLog : IDisposable
     /// </summary>
     internal long DiskFlushCount => Interlocked.Read(ref _diskFlushCount);
 
+    internal Action? BeforeDiskFlushForTesting { get; set; }
+
+    internal Action? BeforeTransactionCommitFlushForTesting { get; set; }
+
     /// <summary>
     /// WAL 唯一的“刷到磁盘”入口。所有把日志标记为已持久化（SetFlushedLSN）之前的刷盘都必须经过这里。
     /// 注意：FileStream.FlushAsync 只会把托管缓冲区写给操作系统，不会调用 FlushFileBuffers，
@@ -212,6 +233,8 @@ public sealed partial class WriteAheadLog : IDisposable
     /// </summary>
     private void FlushStreamToDisk(FileStream stream)
     {
+        ThrowIfPoisoned();
+        BeforeDiskFlushForTesting?.Invoke();
         stream.Flush(flushToDisk: true);
         Interlocked.Increment(ref _diskFlushCount);
     }

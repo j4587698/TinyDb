@@ -29,6 +29,70 @@ public sealed class QueryExecutorSparseOrderIndexTests : IDisposable
     }
 
     [Test]
+    public async Task Execute_SparseCompositePrefix_ShouldIncludeDocumentsMissingOtherFields()
+    {
+        var collection = _engine.GetBsonCollection("docs");
+        collection.Insert(new BsonDocument().Set("_id", 1).Set("a", 1));
+        collection.Insert(new BsonDocument().Set("_id", 2).Set("a", 1).Set("b", 2));
+        _engine.GetIndexManager("docs").CreateIndex("idx_ab_sparse", new[] { "a", "b" }, sparse: true);
+
+        var predicate = new BinaryExpression(System.Linq.Expressions.ExpressionType.Equal,
+            new MemberExpression("a"), new ConstantExpression(1));
+        var ids = _executor.Execute<BsonDocument>("docs", predicate).Select(doc => doc["_id"].ToInt32(null)).Order().ToArray();
+
+        await Assert.That(ids.SequenceEqual(new[] { 1, 2 })).IsTrue();
+    }
+
+    [Test]
+    public async Task Execute_SparseIndexNullEquality_ShouldIncludeMissingFields()
+    {
+        var collection = _engine.GetBsonCollection("docs");
+        collection.Insert(new BsonDocument().Set("_id", 1));
+        collection.Insert(new BsonDocument().Set("_id", 2).Set("a", BsonNull.Value));
+        collection.Insert(new BsonDocument().Set("_id", 3).Set("a", 1));
+        _engine.GetIndexManager("docs").CreateIndex("idx_a_sparse", new[] { "a" }, sparse: true);
+
+        var predicate = new BinaryExpression(System.Linq.Expressions.ExpressionType.Equal,
+            new MemberExpression("a"), new ConstantExpression(null));
+        var ids = _executor.Execute<BsonDocument>("docs", predicate).Select(doc => doc["_id"].ToInt32(null)).Order().ToArray();
+
+        await Assert.That(ids.SequenceEqual(new[] { 1, 2 })).IsTrue();
+    }
+
+    [Test]
+    [Arguments(System.Linq.Expressions.ExpressionType.LessThan)]
+    [Arguments(System.Linq.Expressions.ExpressionType.NotEqual)]
+    public async Task Execute_SparseIndexComparisonMatchingNull_ShouldIncludeMissingFields(System.Linq.Expressions.ExpressionType comparison)
+    {
+        var collection = _engine.GetBsonCollection("docs");
+        collection.Insert(new BsonDocument().Set("_id", 1));
+        collection.Insert(new BsonDocument().Set("_id", 2).Set("a", BsonNull.Value));
+        collection.Insert(new BsonDocument().Set("_id", 3).Set("a", 1));
+        _engine.GetIndexManager("docs").CreateIndex("idx_a_sparse", new[] { "a" }, sparse: true);
+
+        var predicate = new BinaryExpression(comparison, new MemberExpression("a"), new ConstantExpression(1));
+        var ids = _executor.Execute<BsonDocument>("docs", predicate).Select(doc => doc["_id"].ToInt32(null)).Order().ToArray();
+
+        await Assert.That(ids.SequenceEqual(new[] { 1, 2 })).IsTrue();
+    }
+
+    [Test]
+    public async Task Execute_SparseCompositeFullEquality_ShouldReturnMatchingDocument()
+    {
+        var collection = _engine.GetBsonCollection("docs");
+        collection.Insert(new BsonDocument().Set("_id", 1).Set("a", 1));
+        collection.Insert(new BsonDocument().Set("_id", 2).Set("a", 1).Set("b", 2));
+        _engine.GetIndexManager("docs").CreateIndex("idx_ab_sparse", new[] { "a", "b" }, sparse: true);
+
+        var predicate = new BinaryExpression(System.Linq.Expressions.ExpressionType.AndAlso,
+            new BinaryExpression(System.Linq.Expressions.ExpressionType.Equal, new MemberExpression("a"), new ConstantExpression(1)),
+            new BinaryExpression(System.Linq.Expressions.ExpressionType.Equal, new MemberExpression("b"), new ConstantExpression(2)));
+        var ids = _executor.Execute<BsonDocument>("docs", predicate).Select(doc => doc["_id"].ToInt32(null)).ToArray();
+
+        await Assert.That(ids.SequenceEqual(new[] { 2 })).IsTrue();
+    }
+
+    [Test]
     public async Task ExecuteShaped_OrderBy_ShouldNotUseSparseIndex()
     {
         var collection = _engine.GetBsonCollection("docs");

@@ -62,9 +62,9 @@ internal static class IndexMutationCoordinator
         {
             foreach (var index in indexes)
             {
-                cancellationToken.ThrowIfCancellationRequested();
                 try
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     var key = ExtractIndexKey(index, document);
                     if (key == null) continue;
 
@@ -75,6 +75,11 @@ internal static class IndexMutationCoordinator
 
                     inserted ??= ArrayPool<(BTreeIndex Index, IndexKey Key)>.Shared.Rent(indexes.Count);
                     inserted[insertedCount++] = (index, key);
+                }
+                catch (OperationCanceledException ex)
+                {
+                    ThrowWithRollbackErrors(ex, await RollbackInsertedIndexesAsync(inserted, insertedCount, documentId).ConfigureAwait(false));
+                    throw;
                 }
                 catch (InvalidOperationException ex)
                 {
@@ -201,20 +206,21 @@ internal static class IndexMutationCoordinator
         var applied = new List<(BTreeIndex Index, IndexKey? OldKey, IndexKey? NewKey)>();
         foreach (var index in indexes)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            var oldKey = ExtractIndexKey(index, oldDoc);
-            var newKey = ExtractIndexKey(index, newDoc);
-
-            if (oldKey != null && newKey != null && oldKey.Equals(newKey))
-            {
-                continue;
-            }
-
+            IndexKey? oldKey = null;
+            IndexKey? newKey = null;
             var oldDeleted = false;
             var newInserted = false;
             try
             {
+                cancellationToken.ThrowIfCancellationRequested();
+                oldKey = ExtractIndexKey(index, oldDoc);
+                newKey = ExtractIndexKey(index, newDoc);
+
+                if (oldKey != null && newKey != null && oldKey.Equals(newKey))
+                {
+                    continue;
+                }
+
                 if (oldKey != null)
                 {
                     oldDeleted = await index.DeleteAsync(oldKey, id, cancellationToken).ConfigureAwait(false);

@@ -100,6 +100,7 @@ public sealed partial class WriteAheadLog
         public void Commit()
         {
             if (_completed) return;
+            _wal.ThrowIfPoisoned();
             if (_wal.IsEnabled)
             {
                 if (!_wal.TryGetCurrentTransactionContext(out var transactionContext) ||
@@ -111,11 +112,34 @@ public sealed partial class WriteAheadLog
                 _wal.RunWithWriteLock(_ =>
                 {
                     _wal.WriteDeferredTransactionPages(_transactionId);
-                    _wal.WriteEntry(EntryTypeTransactionCommit, 0, CreateTransactionControlData(_transactionId));
-                    _wal.SetHasPendingEntries(true);
-                    if (_flushOnCommit)
+                    var commitRecordStart = _wal._stream!.Position;
+                    try
                     {
-                        _wal.FlushLogCore();
+                        _wal.WriteEntry(EntryTypeTransactionCommit, 0, CreateTransactionControlData(_transactionId));
+                        _wal.SetHasPendingEntries(true);
+                        if (_flushOnCommit)
+                        {
+                            _wal.BeforeTransactionCommitFlushForTesting?.Invoke();
+                            _wal.FlushLogCore();
+                        }
+                    }
+                    catch (Exception commitException)
+                    {
+                        try
+                        {
+                            _wal.RemoveFailedCommitRecord(commitRecordStart);
+                        }
+                        catch (Exception recoveryException)
+                        {
+                            var uncertainCommitException = new AggregateException(
+                                "Failed to remove a transaction commit record after commit failed.",
+                                commitException,
+                                recoveryException);
+                            _wal.MarkPoisoned(uncertainCommitException);
+                            throw uncertainCommitException;
+                        }
+
+                        throw;
                     }
                 });
             }
@@ -126,6 +150,7 @@ public sealed partial class WriteAheadLog
         public async Task CommitAsync(CancellationToken cancellationToken = default)
         {
             if (_completed) return;
+            _wal.ThrowIfPoisoned();
             if (_wal.IsEnabled)
             {
                 if (!_wal.TryGetCurrentTransactionContext(out var transactionContext) ||
@@ -137,15 +162,38 @@ public sealed partial class WriteAheadLog
                 await _wal.RunWithWriteLockAsync(async writeContext =>
                 {
                     await _wal.WriteDeferredTransactionPagesAsync(_transactionId, cancellationToken).ConfigureAwait(false);
-                    await _wal.WriteEntryAsync(
-                        EntryTypeTransactionCommit,
-                        0,
-                        CreateTransactionControlData(_transactionId),
-                        cancellationToken).ConfigureAwait(false);
-                    _wal.SetHasPendingEntries(true);
-                    if (_flushOnCommit)
+                    var commitRecordStart = _wal._stream!.Position;
+                    try
                     {
-                        await _wal.FlushLogAsync(writeContext, cancellationToken).ConfigureAwait(false);
+                        await _wal.WriteEntryAsync(
+                            EntryTypeTransactionCommit,
+                            0,
+                            CreateTransactionControlData(_transactionId),
+                            cancellationToken).ConfigureAwait(false);
+                        _wal.SetHasPendingEntries(true);
+                        if (_flushOnCommit)
+                        {
+                            _wal.BeforeTransactionCommitFlushForTesting?.Invoke();
+                            await _wal.FlushLogAsync(writeContext, cancellationToken).ConfigureAwait(false);
+                        }
+                    }
+                    catch (Exception commitException)
+                    {
+                        try
+                        {
+                            _wal.RemoveFailedCommitRecord(commitRecordStart);
+                        }
+                        catch (Exception recoveryException)
+                        {
+                            var uncertainCommitException = new AggregateException(
+                                "Failed to remove a transaction commit record after commit failed.",
+                                commitException,
+                                recoveryException);
+                            _wal.MarkPoisoned(uncertainCommitException);
+                            throw uncertainCommitException;
+                        }
+
+                        throw;
                     }
                 }, cancellationToken).ConfigureAwait(false);
             }
@@ -162,6 +210,7 @@ public sealed partial class WriteAheadLog
         {
             if (_completed) return;
             if (restore == null) throw new ArgumentNullException(nameof(restore));
+            _wal.ThrowIfPoisoned();
 
             if (_wal.IsEnabled)
             {
@@ -191,6 +240,17 @@ public sealed partial class WriteAheadLog
             }
         }
     }
+
+    private void RemoveFailedCommitRecord(long commitRecordStart)
+    {
+        var stream = _stream!;
+        stream.SetLength(commitRecordStart);
+        stream.Seek(commitRecordStart, SeekOrigin.Begin);
+        SetHasPendingEntries(stream.Length > 0);
+        FlushStreamToDisk(stream);
+        SetFlushedLSN(stream.Position);
+    }
+
 
     private void WriteDeferredTransactionPages(Guid transactionId)
     {

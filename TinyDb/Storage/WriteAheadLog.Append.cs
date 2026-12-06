@@ -73,6 +73,7 @@ public sealed partial class WriteAheadLog
 
     internal void AppendPageDeferred(Page page, byte[]? beforeImage)
     {
+        ThrowIfPoisoned();
         if (!IsEnabled) return;
         if (page == null) throw new ArgumentNullException(nameof(page));
 

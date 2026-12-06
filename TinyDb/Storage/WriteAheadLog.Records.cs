@@ -86,6 +86,7 @@ public sealed partial class WriteAheadLog
 
     private void WriteEntry(byte entryType, uint pageId, byte[] data)
     {
+        ThrowIfPoisoned();
         var stream = _stream!;
         var recordOffset = stream.Position;
         var payload = _walCodec.Encode(entryType, pageId, recordOffset, data);
@@ -105,6 +106,7 @@ public sealed partial class WriteAheadLog
 
     private async Task WriteEntryAsync(byte entryType, uint pageId, byte[] data, CancellationToken cancellationToken)
     {
+        ThrowIfPoisoned();
         var stream = _stream!;
         var recordOffset = stream.Position;
         var payload = _walCodec.Encode(entryType, pageId, recordOffset, data);
