@@ -115,13 +115,13 @@ public sealed partial class TransactionManager : IDisposable, IAsyncDisposable
             operations = transaction.GetOperationsSnapshot();
         }
 
-        if (operations.Length > 0)
-        {
-            _engine.EnsureWritable();
-        }
-
         try
         {
+            if (operations.Length > 0)
+            {
+                _engine.EnsureWritable();
+            }
+
             var transactionLockCollections = GetTransactionLockCollectionNames(operations).ToArray();
             using var collectionLocks = _engine.EnterCollectionCommitGates(transactionLockCollections);
             using var documentLocks = _engine.EnterCollectionDocumentLocks(GetTransactionDocumentLockKeys(operations));

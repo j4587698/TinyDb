@@ -46,6 +46,39 @@ public class TransactionManagerTests
     }
 
     [Test]
+    public async Task CommitReadOnlyWrite_ShouldFailAndReleaseTransactionSlot()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"readonly_txn_{Guid.NewGuid():N}.db");
+        try
+        {
+            using (var writable = new TinyDbEngine(path))
+            {
+                writable.GetBsonCollection("docs").Insert(new BsonDocument().Set("_id", 1));
+            }
+
+            using var readOnly = new TinyDbEngine(path, new TinyDbOptions { ReadOnly = true });
+            using var manager = new TransactionManager(readOnly, maxTransactions: 1);
+            using var transaction = manager.BeginTransaction();
+            manager.RecordOperation((Transaction)transaction,
+                new TransactionOperation(TransactionOperationType.Insert, "docs",
+                    documentId: new BsonInt32(2), newDocument: new BsonDocument().Set("_id", 2)));
+
+            await Assert.That(() => transaction.Commit()).Throws<InvalidOperationException>();
+            await Assert.That(transaction.State).IsEqualTo(TransactionState.Failed);
+            await Assert.That(manager.ActiveTransactionCount).IsEqualTo(0);
+            using var next = manager.BeginTransaction();
+            next.Commit();
+            await Assert.That(next.State).IsEqualTo(TransactionState.Committed);
+        }
+        finally
+        {
+            File.Delete(path);
+            File.Delete(path + ".writer.lock");
+            File.Delete(Path.Combine(Path.GetDirectoryName(path)!, Path.GetFileNameWithoutExtension(path) + "-wal.db"));
+        }
+    }
+
+    [Test]
     public async Task TransactionManager_Constructor_ShouldInitializeCorrectly()
     {
         await Assert.That(_manager.ActiveTransactionCount).IsEqualTo(0);

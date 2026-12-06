@@ -277,6 +277,8 @@ var user = users.FindOne(u => u.Id == id);
 
 ### 事务支持
 
+事务提交失败后会释放事务名额，并将事务标记为失败；只读数据库允许无写操作的事务提交，但拒绝包含写操作的提交。
+
 ```csharp
 using var db = new TinyDbEngine("myapp.db");
 var users = db.GetCollection<User>();
