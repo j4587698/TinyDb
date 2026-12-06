@@ -345,6 +345,14 @@ internal sealed class QueryFieldComparison
     private bool _includeLower;
     private bool _includeUpper;
 
+    public bool ExcludesNull =>
+        (_equalValue != null && !QueryValueComparer.EvaluateComparison(null, _equalValue, System.Linq.Expressions.ExpressionType.Equal)) ||
+        (_notEqualValue != null && !QueryValueComparer.EvaluateComparison(null, _notEqualValue, System.Linq.Expressions.ExpressionType.NotEqual)) ||
+        (_lowerValue != null && !QueryValueComparer.EvaluateComparison(null, _lowerValue,
+            _includeLower ? System.Linq.Expressions.ExpressionType.GreaterThanOrEqual : System.Linq.Expressions.ExpressionType.GreaterThan)) ||
+        (_upperValue != null && !QueryValueComparer.EvaluateComparison(null, _upperValue,
+            _includeUpper ? System.Linq.Expressions.ExpressionType.LessThanOrEqual : System.Linq.Expressions.ExpressionType.LessThan));
+
     public void Add(BsonValue value, ComparisonType comparisonType)
     {
         switch (comparisonType)
