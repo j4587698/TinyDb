@@ -27,6 +27,53 @@ public class WriteAheadLogTests : IDisposable
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task WAL_Replay_ShouldNotUndoCommittedWriteAfterRolledBackWriteToSamePage(bool replayAsynchronously)
+    {
+        using (var wal = new WriteAheadLog(_testDbPath, 4096, true))
+        {
+            var before = new Page(1, 4096, PageType.Data);
+            before.WriteData(0, new byte[] { 1 });
+            var beforeImage = before.Snapshot(includeUnusedTail: true);
+
+            using (var uncommittedTransaction = wal.BeginTransaction(Guid.NewGuid(), flushOnCommit: false))
+            {
+                var uncommitted = new Page(1, 4096, PageType.Data);
+                uncommitted.WriteData(0, new byte[] { 2 });
+                wal.AppendPage(uncommitted, beforeImage);
+                uncommittedTransaction.Rollback((_, _) => { });
+            }
+
+            var committed = new Page(1, 4096, PageType.Data);
+            committed.WriteData(0, new byte[] { 3 });
+            using (var transaction = wal.BeginTransaction(Guid.NewGuid(), flushOnCommit: false))
+            {
+                wal.AppendPage(committed, beforeImage);
+                transaction.Commit();
+            }
+        }
+
+        using var recoveryWal = new WriteAheadLog(_testDbPath, 4096, true);
+        byte[]? recoveredPage = null;
+        if (replayAsynchronously)
+        {
+            await recoveryWal.ReplayAsync((_, data) =>
+            {
+                recoveredPage = data.ToArray();
+                return Task.CompletedTask;
+            });
+        }
+        else
+        {
+            recoveryWal.Replay((_, data) => recoveredPage = data.ToArray());
+        }
+
+        await Assert.That(recoveredPage).IsNotNull();
+        await Assert.That(recoveredPage![PageHeader.Size]).IsEqualTo((byte)3);
+    }
+
+    [Test]
     public async Task WAL_Should_Record_And_Replay_Pages()
     {
         using var wal = new WriteAheadLog(_testDbPath, 4096, true);

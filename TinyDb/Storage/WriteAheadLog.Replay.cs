@@ -114,7 +114,8 @@ public sealed partial class WriteAheadLog
             const int FullHeaderSize = HeaderSize + 4; // 13 bytes
             var headerBuffer = new byte[FullHeaderSize];
             var pendingTransactions = new Dictionary<Guid, List<(uint PageId, byte[]? BeforeImage, byte[] AfterImage)>>();
-            var pendingUndoRecords = new List<(Guid TransactionId, uint PageId, byte[]? BeforeImage)>();
+            var pendingUndoRecords = new List<(Guid TransactionId, uint PageId, byte[]? BeforeImage, long Lsn)>();
+            var lastCommittedPageLsn = new Dictionary<uint, long>();
 
             while (stream.Position < stream.Length)
             {
@@ -206,6 +207,7 @@ public sealed partial class WriteAheadLog
                     if (entryType == EntryTypePage)
                     {
                         apply(pageId, buffer);
+                        lastCommittedPageLsn[pageId] = currentEntryStart;
                     }
                     else if (entryType == EntryTypeTransactionBegin)
                     {
@@ -234,7 +236,7 @@ public sealed partial class WriteAheadLog
                         }
 
                         records.Add((pageId, beforeImage, afterImage));
-                        pendingUndoRecords.Add((transactionId, pageId, beforeImage));
+                        pendingUndoRecords.Add((transactionId, pageId, beforeImage, currentEntryStart));
                     }
                     else if (entryType == EntryTypeTransactionCommit)
                     {
@@ -250,6 +252,7 @@ public sealed partial class WriteAheadLog
                             foreach (var record in records)
                             {
                                 apply(record.PageId, record.AfterImage);
+                                lastCommittedPageLsn[record.PageId] = currentEntryStart;
                             }
 
                             pendingTransactions.Remove(transactionId);
@@ -268,6 +271,12 @@ public sealed partial class WriteAheadLog
             {
                 var record = pendingUndoRecords[i];
                 if (!pendingTransactions.ContainsKey(record.TransactionId) || record.BeforeImage == null)
+                {
+                    continue;
+                }
+
+                if (lastCommittedPageLsn.TryGetValue(record.PageId, out var committedLsn) &&
+                    record.Lsn < committedLsn)
                 {
                     continue;
                 }
@@ -343,7 +352,8 @@ public sealed partial class WriteAheadLog
             const int FullHeaderSize = HeaderSize + 4; // 13 bytes
             var headerBuffer = new byte[FullHeaderSize];
             var pendingTransactions = new Dictionary<Guid, List<(uint PageId, byte[]? BeforeImage, byte[] AfterImage)>>();
-            var pendingUndoRecords = new List<(Guid TransactionId, uint PageId, byte[]? BeforeImage)>();
+            var pendingUndoRecords = new List<(Guid TransactionId, uint PageId, byte[]? BeforeImage, long Lsn)>();
+            var lastCommittedPageLsn = new Dictionary<uint, long>();
 
             while (stream.Position < stream.Length)
             {
@@ -440,6 +450,7 @@ public sealed partial class WriteAheadLog
                     if (entryType == EntryTypePage)
                     {
                         await applyAsync(pageId, buffer).ConfigureAwait(false);
+                        lastCommittedPageLsn[pageId] = currentEntryStart;
                     }
                     else if (entryType == EntryTypeTransactionBegin)
                     {
@@ -468,7 +479,7 @@ public sealed partial class WriteAheadLog
                         }
 
                         records.Add((pageId, beforeImage, afterImage));
-                        pendingUndoRecords.Add((transactionId, pageId, beforeImage));
+                        pendingUndoRecords.Add((transactionId, pageId, beforeImage, currentEntryStart));
                     }
                     else if (entryType == EntryTypeTransactionCommit)
                     {
@@ -484,6 +495,7 @@ public sealed partial class WriteAheadLog
                             foreach (var record in records)
                             {
                                 await applyAsync(record.PageId, record.AfterImage).ConfigureAwait(false);
+                                lastCommittedPageLsn[record.PageId] = currentEntryStart;
                             }
 
                             pendingTransactions.Remove(transactionId);
@@ -503,6 +515,12 @@ public sealed partial class WriteAheadLog
             {
                 var record = pendingUndoRecords[i];
                 if (!pendingTransactions.ContainsKey(record.TransactionId) || record.BeforeImage == null)
+                {
+                    continue;
+                }
+
+                if (lastCommittedPageLsn.TryGetValue(record.PageId, out var committedLsn) &&
+                    record.Lsn < committedLsn)
                 {
                     continue;
                 }
